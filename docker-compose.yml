@@ -1,0 +1,71 @@
+# Local development stack: web (nginx) + api (Node.js) + db (PostgreSQL).
+# Run everything with one command:   docker compose up --build
+# Then open http://localhost:8080
+name: taskapp
+
+services:
+  web:
+    build:
+      context: ./services/web
+      args:
+        APP_VERSION: local
+    image: taskapp-web:local
+    ports:
+      - '${WEB_PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./services/api
+      args:
+        APP_VERSION: local
+    image: taskapp-api:local
+    environment:
+      PORT: '3000'
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_NAME: taskapp
+      DB_USER: taskapp
+      # Local-only default; override in an untracked .env file.
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-taskapp_local_only}
+    ports:
+      - '3000:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [edge, data]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+
+  db:
+    image: postgres:17.12-alpine3.24
+    environment:
+      POSTGRES_DB: taskapp
+      POSTGRES_USER: taskapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskapp_local_only}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U taskapp -d taskapp']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # The database is only reachable on the internal "data" network.
+    networks: [data]
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  data:
+    internal: true
+
+volumes:
+  db-data: {}

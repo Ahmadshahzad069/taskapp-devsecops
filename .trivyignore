@@ -1,0 +1,3 @@
+# Trivy ignore list. Every entry MUST have a matching, justified entry in
+# SECURITY.md (finding, reason, owner, review date). Keep this empty if
+# possible: fixing the finding is always preferred.

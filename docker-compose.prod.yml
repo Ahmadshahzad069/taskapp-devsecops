@@ -1,0 +1,61 @@
+# Production variant of docker-compose.yml, used on every EC2 instance.
+# The deploy pipeline uploads this file to SSM Parameter Store
+# (/taskapp/compose) and the instance user-data runs it with an .env file
+# generated at boot from SSM (image tags) and Secrets Manager (DB creds).
+#
+# Differences from local:
+#   - images come from Amazon ECR (immutable tags), nothing is built here
+#   - the database is Amazon RDS (Multi-AZ subnet group), not a container
+#   - logs go to CloudWatch Logs through the awslogs driver
+name: taskapp
+
+services:
+  web:
+    image: ${ECR_REGISTRY}/taskapp-web:${WEB_IMAGE_TAG}
+    ports:
+      - '8080:8080'
+    networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+    mem_limit: 128m
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /taskapp/web
+        awslogs-stream: ${INSTANCE_ID}
+        awslogs-create-group: 'false'
+
+  api:
+    image: ${ECR_REGISTRY}/taskapp-api:${API_IMAGE_TAG}
+    environment:
+      PORT: '3000'
+      APP_VERSION: ${API_IMAGE_TAG}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SSL: 'true'
+      DB_SSL_CA_FILE: /certs/rds-global-bundle.pem
+    volumes:
+      - /opt/taskapp/certs:/certs:ro
+    ports:
+      - '3000:3000'
+    networks: [edge]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /taskapp/api
+        awslogs-stream: ${INSTANCE_ID}
+        awslogs-create-group: 'false'
+
+networks:
+  edge: {}

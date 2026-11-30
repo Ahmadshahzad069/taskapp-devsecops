@@ -1,0 +1,2 @@
+# Hadolint configuration: CI fails on any warning or error.
+failure-threshold: warning

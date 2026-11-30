@@ -1,0 +1,12 @@
+# Keep the build context small and free of secrets.
+node_modules
+coverage
+dist
+tests
+Dockerfile
+.dockerignore
+*.md
+.env
+.env.*
+*.pem
+.git

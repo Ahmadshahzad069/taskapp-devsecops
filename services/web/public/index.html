@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TaskApp</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header>
+        <h1>TaskApp</h1>
+        <p class="subtitle">A tiny task tracker deployed with a full DevSecOps pipeline.</p>
+      </header>
+
+      <form id="task-form" class="task-form" autocomplete="off">
+        <label for="task-title" class="visually-hidden">New task</label>
+        <input
+          id="task-title"
+          name="title"
+          type="text"
+          maxlength="200"
+          placeholder="What needs doing?"
+          required
+        />
+        <button type="submit">Add task</button>
+      </form>
+
+      <p id="message" class="message" role="status" aria-live="polite"></p>
+
+      <ul id="task-list" class="task-list"></ul>
+
+      <footer>
+        <span id="versions"
+          >web <span id="web-version">…</span> · api <span id="api-version">…</span></span
+        >
+        <span id="served-by"></span>
+      </footer>
+    </main>
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,276 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1110" width="1600" height="1110" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <title>TaskApp architecture: DevSecOps pipeline and multi-AZ AWS deployment</title>
+  <defs>
+    <marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1c64f2"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f9e44"/></marker>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c92a2a"/></marker>
+    <style>
+      .h { font-weight: 700; font-size: 15px; fill: #111827; }
+      .s { font-weight: 600; fill: #111827; }
+      .t { fill: #374151; }
+      .small { font-size: 11px; fill: #4b5563; }
+      .q { fill: #dbeafe; stroke: #3b82f6; }
+      .sec { fill: #ffe3dc; stroke: #e8590c; }
+      .del { fill: #d3f9d8; stroke: #2f9e44; }
+      .cm { fill: #ffffff; stroke: #6b7280; }
+      .svc { fill: #ffffff; stroke: #9ca3af; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="1110" fill="#ffffff"/>
+
+  <!-- ============================== GITHUB ============================== -->
+  <rect x="20" y="16" width="1560" height="222" rx="10" fill="#f6f8fa" stroke="#24292f"/>
+  <text x="36" y="40" class="h">GitHub — repository, Actions pipeline (.github/workflows/ci.yml), Secrets</text>
+  <text x="980" y="40" class="small">Stages 1–10 on every push and PR (required checks) · 11–12 only on merge to main</text>
+
+  <g text-anchor="middle">
+    <rect x="40" y="56" width="112" height="58" rx="6" class="cm"/>
+    <text x="96" y="80" class="s">1. Code commit</text><text x="96" y="98" class="small">feature/* + PR</text>
+    <rect x="162" y="56" width="112" height="58" rx="6" class="sec"/>
+    <text x="218" y="80" class="s">2. Secrets</text><text x="218" y="98" class="small">Gitleaks, full history</text>
+    <rect x="284" y="56" width="112" height="58" rx="6" class="q"/>
+    <text x="340" y="80" class="s">3. Linting</text><text x="340" y="98" class="small">ESLint + ShellCheck</text>
+    <rect x="406" y="56" width="112" height="58" rx="6" class="q"/>
+    <text x="462" y="80" class="s">4. Format</text><text x="462" y="98" class="small">Prettier --check</text>
+    <rect x="528" y="56" width="112" height="58" rx="6" class="q"/>
+    <text x="584" y="80" class="s">5. Dockerfile</text><text x="584" y="98" class="small">Hadolint</text>
+    <rect x="650" y="56" width="112" height="58" rx="6" class="q"/>
+    <text x="706" y="80" class="s">6. Unit tests</text><text x="706" y="98" class="small">Jest + coverage</text>
+    <rect x="772" y="56" width="112" height="58" rx="6" class="sec"/>
+    <text x="828" y="80" class="s">7. SAST</text><text x="828" y="98" class="small">SonarCloud gate</text>
+    <rect x="894" y="56" width="112" height="58" rx="6" class="sec"/>
+    <text x="950" y="80" class="s">8. Dependencies</text><text x="950" y="98" class="small">Snyk + Dependabot</text>
+    <rect x="1016" y="56" width="112" height="58" rx="6" class="q"/>
+    <text x="1072" y="80" class="s">9. Build images</text><text x="1072" y="98" class="small">Docker multi-stage</text>
+    <rect x="1138" y="56" width="112" height="58" rx="6" class="sec"/>
+    <text x="1194" y="80" class="s">10. Image scan</text><text x="1194" y="98" class="small">Trivy HIGH/CRIT</text>
+    <rect x="1260" y="56" width="112" height="58" rx="6" class="del"/>
+    <text x="1316" y="80" class="s">11. Push image</text><text x="1316" y="98" class="small">ECR via OIDC</text>
+    <rect x="1382" y="56" width="112" height="58" rx="6" class="del"/>
+    <text x="1438" y="80" class="s">12. Deploy</text><text x="1438" y="98" class="small">rolling + smoke test</text>
+  </g>
+  <g stroke="#9ca3af" stroke-width="1.5">
+    <line x1="152" y1="85" x2="162" y2="85"/><line x1="274" y1="85" x2="284" y2="85"/><line x1="396" y1="85" x2="406" y2="85"/>
+    <line x1="518" y1="85" x2="528" y2="85"/><line x1="640" y1="85" x2="650" y2="85"/><line x1="762" y1="85" x2="772" y2="85"/>
+    <line x1="884" y1="85" x2="894" y2="85"/><line x1="1006" y1="85" x2="1016" y2="85"/><line x1="1128" y1="85" x2="1138" y2="85"/>
+    <line x1="1250" y1="85" x2="1260" y2="85"/><line x1="1372" y1="85" x2="1382" y2="85"/>
+  </g>
+  <!-- auto rollback -->
+  <rect x="1382" y="134" width="112" height="40" rx="6" fill="#ffffff" stroke="#9ca3af" stroke-dasharray="4 3"/>
+  <text x="1438" y="151" text-anchor="middle" class="s">Auto rollback</text>
+  <text x="1438" y="166" text-anchor="middle" class="small">previous image tag</text>
+  <line x1="1438" y1="114" x2="1438" y2="132" stroke="#c92a2a" stroke-dasharray="3 3" marker-end="url(#red)"/>
+  <text x="1444" y="127" class="small" fill="#c92a2a">smoke test fails</text>
+
+  <rect x="40" y="134" width="300" height="92" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="52" y="154" class="s">GitHub Secrets &amp; variables</text>
+  <text x="52" y="173" class="small">Secrets: SONAR_TOKEN, SNYK_TOKEN</text>
+  <text x="52" y="190" class="small">Vars: AWS_REGION, AWS_CI_ROLE_ARN,</text>
+  <text x="52" y="207" class="small">AWS_DEPLOY_ROLE_ARN (no AWS keys stored)</text>
+  <rect x="352" y="134" width="330" height="92" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="364" y="154" class="s">Branch protection on main</text>
+  <text x="364" y="173" class="small">PR + 1 approving review (CODEOWNERS)</text>
+  <text x="364" y="190" class="small">checks 1–10 required · no direct / force push</text>
+  <text x="364" y="207" class="small">environment "production" = main only</text>
+  <rect x="694" y="134" width="300" height="92" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="706" y="154" class="s">Workflows</text>
+  <text x="706" y="173" class="small">ci.yml — the 12 stages above</text>
+  <text x="706" y="190" class="small">rollback.yml — manual, image tag input</text>
+  <text x="706" y="207" class="small">dependabot.yml — npm, Docker, Actions</text>
+  <rect x="1006" y="134" width="244" height="92" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="1018" y="154" class="s">External scanners (SaaS)</text>
+  <text x="1018" y="173" class="small">SonarCloud — quality gate</text>
+  <text x="1018" y="190" class="small">Snyk — dependency vulnerabilities</text>
+  <text x="1018" y="207" class="small">tokens read from GitHub Secrets</text>
+
+  <!-- legend -->
+  <rect x="40" y="1080" width="14" height="14" class="q"/><text x="60" y="1092" class="small">quality check</text>
+  <rect x="150" y="1080" width="14" height="14" class="sec"/><text x="170" y="1092" class="small">security gate</text>
+  <rect x="262" y="1080" width="14" height="14" class="del"/><text x="282" y="1092" class="small">delivery (merge to main)</text>
+  <line x1="440" y1="1087" x2="480" y2="1087" stroke="#1c64f2" stroke-width="2.5" marker-end="url(#blue)"/><text x="488" y="1092" class="small">user request flow</text>
+  <line x1="610" y1="1087" x2="650" y2="1087" stroke="#2f9e44" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#green)"/><text x="658" y="1092" class="small">pipeline delivery (OIDC roles)</text>
+  <line x1="840" y1="1087" x2="880" y2="1087" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="2 4" marker-end="url(#grey)"/><text x="888" y="1092" class="small">AWS API calls from instances (HTTPS via NAT)</text>
+  <line x1="1150" y1="1087" x2="1190" y2="1087" stroke="#c92a2a" stroke-width="1.5" marker-end="url(#red)"/><text x="1198" y="1092" class="small">monitoring / alerting</text>
+
+  <!-- =============================== USERS ============================== -->
+  <rect x="24" y="300" width="150" height="60" rx="30" fill="#eef2ff" stroke="#1c64f2"/>
+  <text x="99" y="326" text-anchor="middle" class="s">Users</text>
+  <text x="99" y="344" text-anchor="middle" class="small">browser, HTTP :80</text>
+
+  <!-- ============================ AWS REGION ============================ -->
+  <rect x="190" y="262" width="1390" height="796" rx="10" fill="none" stroke="#ff9900" stroke-width="2" stroke-dasharray="10 5"/>
+  <text x="206" y="284" class="h" fill="#b45309">AWS Region (e.g. us-east-1)</text>
+
+  <!-- VPC -->
+  <rect x="206" y="296" width="964" height="752" rx="8" fill="#fbf8ff" stroke="#8c4fff" stroke-width="1.5"/>
+  <text x="380" y="318" class="s" fill="#6d28d9">VPC 10.20.0.0/16</text>
+  <rect x="222" y="306" width="140" height="38" rx="6" fill="#ffffff" stroke="#8c4fff"/>
+  <text x="292" y="330" text-anchor="middle" class="s">Internet Gateway</text>
+
+  <!-- AZ columns -->
+  <rect x="222" y="356" width="458" height="684" rx="8" fill="none" stroke="#6b7280" stroke-dasharray="6 4"/>
+  <text x="451" y="374" text-anchor="middle" class="s">Availability Zone A</text>
+  <rect x="696" y="356" width="458" height="684" rx="8" fill="none" stroke="#6b7280" stroke-dasharray="6 4"/>
+  <text x="925" y="374" text-anchor="middle" class="s">Availability Zone B</text>
+
+  <!-- public subnets -->
+  <rect x="232" y="386" width="434" height="146" rx="6" fill="#e6f4ea" stroke="#2f9e44"/>
+  <text x="262" y="404" class="s">Public subnet A · 10.20.0.0/24</text>
+  <text x="262" y="420" class="small">route 0.0.0.0/0 → IGW</text>
+  <rect x="490" y="394" width="164" height="38" rx="6" fill="#ffffff" stroke="#2f9e44"/>
+  <text x="572" y="411" text-anchor="middle" class="s">NAT gateway</text><text x="572" y="425" text-anchor="middle" class="small">outbound only</text>
+  <rect x="710" y="386" width="430" height="146" rx="6" fill="#e6f4ea" stroke="#2f9e44"/>
+  <text x="722" y="404" class="s">Public subnet B · 10.20.1.0/24</text>
+  <text x="722" y="420" class="small">route 0.0.0.0/0 → IGW</text>
+  <rect x="964" y="394" width="164" height="38" rx="6" fill="#ffffff" stroke="#2f9e44" stroke-dasharray="4 3"/>
+  <text x="1046" y="411" text-anchor="middle" class="s">NAT gateway B</text><text x="1046" y="425" text-anchor="middle" class="small">optional (NatGatewayPerAz)</text>
+
+  <!-- ALB spanning both AZs -->
+  <rect x="240" y="446" width="886" height="74" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="688" y="468" text-anchor="middle" class="s">Application Load Balancer (internet-facing, both AZs) · listener HTTP :80 · SG: 80 from 0.0.0.0/0</text>
+  <text x="688" y="487" text-anchor="middle" class="t">rule /api/*  →  api target group :3000 (health /api/health)</text>
+  <text x="688" y="506" text-anchor="middle" class="t">default /*  →  web target group :8080 (health /healthz)</text>
+
+  <!-- app subnets (labels at the bottom so the request arrows stay clear) -->
+  <rect x="232" y="546" width="434" height="288" rx="6" fill="#e7f0fd" stroke="#3b82f6"/>
+  <text x="248" y="810" class="s">Private app subnet A · 10.20.10.0/24</text>
+  <text x="248" y="826" class="small">route 0.0.0.0/0 → NAT · no public IPs</text>
+  <rect x="710" y="546" width="430" height="288" rx="6" fill="#e7f0fd" stroke="#3b82f6"/>
+  <text x="722" y="810" class="s">Private app subnet B · 10.20.11.0/24</text>
+  <text x="722" y="826" class="small">route 0.0.0.0/0 → NAT · no public IPs</text>
+
+  <rect x="246" y="562" width="884" height="228" rx="8" fill="none" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="8 4"/>
+  <rect x="636" y="588" width="114" height="150" fill="#e7f0fd"/>
+  <text x="693" y="582" text-anchor="middle" class="s" fill="#1d4ed8">Auto Scaling Group</text>
+  <text x="693" y="600" text-anchor="middle" class="small">min 2 · max 4</text>
+  <text x="693" y="615" text-anchor="middle" class="small">ELB health check</text>
+  <text x="693" y="630" text-anchor="middle" class="small">scale: CPU 50 %</text>
+  <text x="693" y="645" text-anchor="middle" class="small">+ 600 req/target</text>
+  <text x="693" y="675" text-anchor="middle" class="small">Launch template</text>
+  <text x="693" y="690" text-anchor="middle" class="small">AL2023 t3.micro</text>
+  <text x="693" y="705" text-anchor="middle" class="small">IMDSv2 only</text>
+  <text x="693" y="720" text-anchor="middle" class="small">no SSH, no key</text>
+  <text x="693" y="735" text-anchor="middle" class="small">SG: ALB only</text>
+
+  <g>
+    <rect x="270" y="604" width="362" height="170" rx="6" fill="#ffffff" stroke="#374151"/>
+    <rect x="286" y="616" width="160" height="52" rx="6" class="q"/>
+    <text x="366" y="638" text-anchor="middle" class="s">web container</text><text x="366" y="656" text-anchor="middle" class="small">nginx :8080, non-root</text>
+    <rect x="466" y="616" width="160" height="52" rx="6" class="q"/>
+    <text x="546" y="638" text-anchor="middle" class="s">api container</text><text x="546" y="656" text-anchor="middle" class="small">Node.js :3000, non-root</text>
+    <text x="286" y="692" class="s">EC2 instance</text>
+    <text x="286" y="710" class="small">docker-compose.prod.yml</text>
+    <text x="286" y="726" class="small">awslogs → CloudWatch Logs</text>
+    <text x="286" y="742" class="small">CloudWatch agent · SSM agent</text>
+    <text x="286" y="758" class="small">release from SSM, DB creds from SM</text>
+  </g>
+  <g>
+    <rect x="754" y="604" width="362" height="170" rx="6" fill="#ffffff" stroke="#374151"/>
+    <rect x="760" y="616" width="160" height="52" rx="6" class="q"/>
+    <text x="840" y="638" text-anchor="middle" class="s">web container</text><text x="840" y="656" text-anchor="middle" class="small">nginx :8080, non-root</text>
+    <rect x="940" y="616" width="160" height="52" rx="6" class="q"/>
+    <text x="1020" y="638" text-anchor="middle" class="s">api container</text><text x="1020" y="656" text-anchor="middle" class="small">Node.js :3000, non-root</text>
+    <text x="760" y="692" class="s">EC2 instance</text>
+    <text x="760" y="710" class="small">identical, launched by the ASG</text>
+    <text x="760" y="726" class="small">scale-out adds up to 4 instances,</text>
+    <text x="760" y="742" class="small">spread across both AZs</text>
+  </g>
+
+  <!-- data subnets -->
+  <rect x="232" y="848" width="434" height="184" rx="6" fill="#fff4e6" stroke="#d97706"/>
+  <text x="248" y="866" class="s">Private data subnet A · 10.20.20.0/24</text>
+  <text x="248" y="882" class="small">local routes only — no internet in or out</text>
+  <rect x="300" y="910" width="300" height="84" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <text x="450" y="932" text-anchor="middle" class="s">Amazon RDS PostgreSQL 17 (primary)</text>
+  <text x="450" y="950" text-anchor="middle" class="small">encrypted · not public · SG: 5432 from app SG only</text>
+  <text x="450" y="966" text-anchor="middle" class="small">password managed in Secrets Manager</text>
+  <text x="450" y="982" text-anchor="middle" class="small">endpoint used by api containers in both AZs</text>
+  <rect x="710" y="848" width="430" height="184" rx="6" fill="#fff4e6" stroke="#d97706"/>
+  <text x="722" y="866" class="s">Private data subnet B · 10.20.21.0/24</text>
+  <text x="722" y="882" class="small">local routes only — DB subnet group spans both AZs</text>
+  <rect x="774" y="910" width="300" height="84" rx="8" fill="#ffffff" stroke="#d97706" stroke-dasharray="5 4"/>
+  <text x="924" y="944" text-anchor="middle" class="s">RDS standby (Multi-AZ, optional)</text>
+  <text x="924" y="962" text-anchor="middle" class="small">synchronous replica, automatic failover</text>
+  <line x1="600" y1="952" x2="772" y2="952" stroke="#d97706" stroke-dasharray="4 4"/>
+
+  <!-- ========================= AWS SERVICES column ======================= -->
+  <rect x="1188" y="296" width="380" height="92" rx="8" class="svc"/>
+  <text x="1200" y="316" class="s">Amazon ECR</text>
+  <text x="1200" y="335" class="small">taskapp-api · taskapp-web</text>
+  <text x="1200" y="352" class="small">tag immutability ON · scan on push · keep last 30</text>
+  <text x="1200" y="369" class="small">tags: semantic version vX.Y.Z + commit SHA (no latest)</text>
+
+  <rect x="1188" y="400" width="380" height="122" rx="8" class="svc"/>
+  <text x="1200" y="420" class="s">IAM — least privilege, no long-lived keys</text>
+  <text x="1200" y="439" class="small">OIDC provider token.actions.githubusercontent.com</text>
+  <text x="1200" y="456" class="small">taskapp-github-ci: sub = repo:…:ref:refs/heads/main → ECR push</text>
+  <text x="1200" y="473" class="small">taskapp-github-deploy: sub = repo:…:environment:production</text>
+  <text x="1200" y="490" class="small">   → SSM /taskapp/*, instance refresh on taskapp-asg</text>
+  <text x="1200" y="507" class="small">taskapp-ec2-instance: ECR pull, SSM read, secret read, logs</text>
+
+  <rect x="1188" y="534" width="380" height="76" rx="8" class="svc"/>
+  <text x="1200" y="554" class="s">SSM Parameter Store + Session Manager</text>
+  <text x="1200" y="573" class="small">/taskapp/web/image_tag · /taskapp/api/image_tag</text>
+  <text x="1200" y="590" class="small">/taskapp/compose · shell access without SSH</text>
+
+  <rect x="1188" y="622" width="380" height="56" rx="8" class="svc"/>
+  <text x="1200" y="642" class="s">AWS Secrets Manager</text>
+  <text x="1200" y="662" class="small">RDS-managed master credentials (read at instance boot)</text>
+
+  <rect x="1188" y="690" width="380" height="140" rx="8" class="svc"/>
+  <text x="1200" y="710" class="s">Amazon CloudWatch</text>
+  <text x="1200" y="729" class="small">Logs: /taskapp/web, /taskapp/api, /taskapp/instance, RDS</text>
+  <text x="1200" y="746" class="small">Metrics: ALB (requests, 5xx, latency, target health),</text>
+  <text x="1200" y="763" class="small">EC2 CPU, CWAgent memory, ASG capacity, RDS</text>
+  <text x="1200" y="780" class="small">Dashboard: taskapp-overview</text>
+  <text x="1200" y="797" class="small">Alarms: 5xx rate, ALB 5xx, unhealthy api/web targets,</text>
+  <text x="1200" y="814" class="small">p95 latency, api error logs</text>
+
+  <rect x="1188" y="852" width="380" height="54" rx="8" class="svc"/>
+  <text x="1200" y="872" class="s">Amazon SNS — taskapp-alerts</text>
+  <text x="1200" y="891" class="small">email notification to the group</text>
+
+  <rect x="1188" y="918" width="380" height="54" rx="8" class="svc"/>
+  <text x="1200" y="938" class="s">AWS Budgets</text>
+  <text x="1200" y="957" class="small">monthly cost budget, 50 % / 80 % / forecast alerts</text>
+
+  <rect x="1188" y="984" width="380" height="54" rx="8" class="svc"/>
+  <text x="1200" y="1004" class="s">AWS CloudFormation</text>
+  <text x="1200" y="1023" class="small">infra/bootstrap.yml + infra/app.yml (via AWS CLI)</text>
+
+  <!-- =============================== FLOWS ============================== -->
+  <!-- user request flow -->
+  <g stroke="#1c64f2" stroke-width="2.5" fill="none">
+    <path d="M174,330 L220,328" marker-end="url(#blue)"/>
+    <path d="M250,344 L250,444" marker-end="url(#blue)"/>
+    <path d="M366,520 L366,614" marker-end="url(#blue)"/>
+    <path d="M546,520 L546,614" marker-end="url(#blue)"/>
+    <path d="M840,520 L840,614" marker-end="url(#blue)"/>
+    <path d="M1020,520 L1020,614" marker-end="url(#blue)"/>
+    <path d="M546,668 L546,908" marker-end="url(#blue)"/>
+  </g>
+  <text x="554" y="900" class="small" fill="#1c64f2">TLS :5432</text>
+
+  <!-- pipeline delivery -->
+  <g stroke="#2f9e44" stroke-width="2" stroke-dasharray="7 4" fill="none">
+    <path d="M1316,114 L1316,294" marker-end="url(#green)"/>
+    <path d="M1494,84 L1586,84 L1586,572 L1570,572" marker-end="url(#green)"/>
+    <path d="M1188,575 L1132,640" marker-end="url(#green)"/>
+  </g>
+  <text x="1322" y="250" class="small" fill="#2f9e44">⑪ OIDC → CI role · docker push</text>
+  <text x="1572" y="330" class="small" fill="#2f9e44" transform="rotate(90 1572 330)">⑫ OIDC → deploy role · put image tags + compose</text>
+  <text x="1184" y="612" class="small" fill="#2f9e44" text-anchor="end">instance</text>
+  <text x="1184" y="626" class="small" fill="#2f9e44" text-anchor="end">refresh</text>
+
+  <!-- instance -> AWS APIs -->
+  <g stroke="#6b7280" stroke-width="1.5" stroke-dasharray="2 4" fill="none">
+    <path d="M1116,650 L1186,350" marker-end="url(#grey)"/>
+    <path d="M1116,700 L1186,652" marker-end="url(#grey)"/>
+    <path d="M1116,740 L1186,740" marker-end="url(#grey)"/>
+  </g>
+
+  <!-- monitoring -->
+  <path d="M1378,830 L1378,850" stroke="#c92a2a" stroke-width="1.5" fill="none" marker-end="url(#red)"/>
+</svg>

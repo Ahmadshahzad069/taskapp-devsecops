@@ -1,0 +1,64 @@
+# Manual rollback: redeploy any image tag that already exists in ECR.
+# Actions -> "Manual rollback" -> Run workflow -> enter a tag such as
+# v1.0.41 or a full commit SHA. Uses the same rolling deploy + smoke test
+# (and automatic rollback if the smoke test fails) as the main pipeline.
+name: Manual rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to deploy (e.g. v1.0.41 or a 40-char commit SHA)'
+        required: true
+        type: string
+      service:
+        description: 'Which service to roll back'
+        required: true
+        default: both
+        type: choice
+        options: [both, api, web]
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Roll back to ${{ inputs.image_tag }} (${{ inputs.service }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.app_url }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate input
+        env:
+          TAG: ${{ inputs.image_tag }}
+        run: |
+          if [[ ! "${TAG}" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]]; then
+            echo "::error::'${TAG}' is not a semantic version (vX.Y.Z) or a full commit SHA"
+            exit 1
+          fi
+      - name: Assume the deploy role via OIDC
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-rollback-${{ github.run_id }}
+      - name: Roll back
+        id: deploy
+        env:
+          TAG: ${{ inputs.image_tag }}
+          SERVICE: ${{ inputs.service }}
+        run: |
+          args=()
+          if [[ "${SERVICE}" == "both" || "${SERVICE}" == "web" ]]; then args+=(--web-tag "${TAG}"); fi
+          if [[ "${SERVICE}" == "both" || "${SERVICE}" == "api" ]]; then args+=(--api-tag "${TAG}"); fi
+          ./scripts/deploy.sh "${args[@]}"

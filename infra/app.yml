@@ -1,0 +1,893 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  TaskApp application stack - multi-AZ VPC (public + private subnets),
+  internet-facing ALB with path routing, Auto Scaling Group of private EC2
+  instances running Docker Compose, PostgreSQL on RDS, CloudWatch logs,
+  dashboard and alarms with SNS notifications, and an AWS Budget alert.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: General }
+        Parameters: [AppName, AlertEmail, MonthlyBudgetUsd]
+      - Label: { default: Network }
+        Parameters: [VpcCidr, NatGatewayPerAz]
+      - Label: { default: Compute and scaling }
+        Parameters:
+          [InstanceType, AmiId, AsgMinSize, AsgMaxSize, CpuTargetPercent, RequestsPerTargetPerMinute]
+      - Label: { default: Database }
+        Parameters: [DbInstanceClass, DbMultiAz]
+
+Parameters:
+  AppName:
+    Type: String
+    Default: taskapp
+  AlertEmail:
+    Type: String
+    Description: Email address that receives alarm and budget notifications (confirm the SNS email)
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 40
+  VpcCidr:
+    Type: String
+    Default: 10.20.0.0/16
+  NatGatewayPerAz:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: true = one NAT gateway per AZ (fully HA egress, ~2x NAT cost). false = one shared NAT gateway.
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t3a.micro, t3a.small]
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  AsgMinSize:
+    Type: Number
+    Default: 2
+    MinValue: 2
+  AsgMaxSize:
+    Type: Number
+    Default: 4
+  CpuTargetPercent:
+    Type: Number
+    Default: 50
+  RequestsPerTargetPerMinute:
+    Type: Number
+    Default: 600
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+  DbMultiAz:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: true = synchronous standby in the second AZ (doubles DB cost)
+
+Conditions:
+  NatPerAz: !Equals [!Ref NatGatewayPerAz, 'true']
+
+Resources:
+  # =================================================================== VPC
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-vpc' }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-igw' }]
+
+  IgwAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  # Subnet plan (/24 each, carved from the /16):
+  #   public  A 10.20.0.0/24   public  B 10.20.1.0/24    ALB + NAT
+  #   app     A 10.20.10.0/24  app     B 10.20.11.0/24   EC2 instances
+  #   data    A 10.20.20.0/24  data    B 10.20.21.0/24   RDS (no internet route)
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 256, 8]]
+      MapPublicIpOnLaunch: false
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-public-a' }]
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 256, 8]]
+      MapPublicIpOnLaunch: false
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-public-b' }]
+
+  AppSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [10, !Cidr [!Ref VpcCidr, 256, 8]]
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-app-a' }]
+
+  AppSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [11, !Cidr [!Ref VpcCidr, 256, 8]]
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-app-b' }]
+
+  DataSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [20, !Cidr [!Ref VpcCidr, 256, 8]]
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-data-a' }]
+
+  DataSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [21, !Cidr [!Ref VpcCidr, 256, 8]]
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-data-b' }]
+
+  # ---- public routing: 0.0.0.0/0 -> internet gateway
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-public-rt' }]
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable }
+
+  PublicSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnetB, RouteTableId: !Ref PublicRouteTable }
+
+  # ---- NAT: outbound-only internet for private instances (ECR, SSM, logs)
+  NatEipA:
+    Type: AWS::EC2::EIP
+    DependsOn: IgwAttachment
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-nat-a' }]
+
+  NatGatewayA:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEipA.AllocationId
+      SubnetId: !Ref PublicSubnetA
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-nat-a' }]
+
+  NatEipB:
+    Type: AWS::EC2::EIP
+    Condition: NatPerAz
+    DependsOn: IgwAttachment
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-nat-b' }]
+
+  NatGatewayB:
+    Type: AWS::EC2::NatGateway
+    Condition: NatPerAz
+    Properties:
+      AllocationId: !GetAtt NatEipB.AllocationId
+      SubnetId: !Ref PublicSubnetB
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-nat-b' }]
+
+  # ---- private app routing: 0.0.0.0/0 -> NAT (per AZ when enabled)
+  AppRouteTableA:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-app-rt-a' }]
+
+  AppDefaultRouteA:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref AppRouteTableA
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGatewayA
+
+  AppRouteTableB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-app-rt-b' }]
+
+  AppDefaultRouteB:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref AppRouteTableB
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !If [NatPerAz, !Ref NatGatewayB, !Ref NatGatewayA]
+
+  AppSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref AppSubnetA, RouteTableId: !Ref AppRouteTableA }
+
+  AppSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref AppSubnetB, RouteTableId: !Ref AppRouteTableB }
+
+  # ---- data routing: local VPC traffic only, no internet in or out
+  DataRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-data-rt' }]
+
+  DataSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref DataSubnetA, RouteTableId: !Ref DataRouteTable }
+
+  DataSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref DataSubnetB, RouteTableId: !Ref DataRouteTable }
+
+  # ======================================================= SECURITY GROUPS
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ALB - HTTP from the internet, forwards only to app instances
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP from internet }
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-alb-sg' }]
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: App instances - traffic only from the ALB, no SSH (SSM Session Manager instead)
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS to AWS APIs (ECR SSM Logs Secrets) via NAT }
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-app-sg' }]
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: RDS - PostgreSQL only from app instances
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: '-1', CidrIp: 127.0.0.1/32, Description: deny all egress }
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-db-sg' }]
+
+  # Cross-references are separate resources to avoid circular dependencies.
+  AlbToWebEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AlbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      DestinationSecurityGroupId: !Ref AppSecurityGroup
+      Description: to web containers
+
+  AlbToApiEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AlbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      DestinationSecurityGroupId: !Ref AppSecurityGroup
+      Description: to api containers
+
+  AppFromAlbWeb:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref AlbSecurityGroup
+      Description: web from ALB only
+
+  AppFromAlbApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      SourceSecurityGroupId: !Ref AlbSecurityGroup
+      Description: api from ALB only
+
+  AppToDbEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AppSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      DestinationSecurityGroupId: !Ref DbSecurityGroup
+      Description: PostgreSQL to RDS
+
+  DbFromApp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref AppSecurityGroup
+      Description: PostgreSQL from app instances only
+
+  # ============================================================ DATABASE
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: TaskApp data subnets in two AZs
+      SubnetIds: [!Ref DataSubnetA, !Ref DataSubnetB]
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub '${AppName}-db'
+      Engine: postgres
+      EngineVersion: '17.11'
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: taskapp
+      MasterUsername: taskapp
+      # RDS generates the password and stores/rotates it in AWS Secrets
+      # Manager - it never appears in this template, the repo or CI.
+      ManageMasterUserPassword: true
+      MultiAZ: !Ref DbMultiAz
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups: [!Ref DbSecurityGroup]
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 1
+      DeletionProtection: false
+      AutoMinorVersionUpgrade: true
+      EnableCloudwatchLogsExports: [postgresql]
+      Tags: [{ Key: Name, Value: !Sub '${AppName}-db' }]
+
+  # ============================================================== LOGGING
+  WebLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/${AppName}/web', RetentionInDays: 14 }
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/${AppName}/api', RetentionInDays: 14 }
+
+  InstanceLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/${AppName}/instance', RetentionInDays: 14 }
+
+  ApiErrorMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.level = "error" }'
+      MetricTransformations:
+        - MetricNamespace: TaskApp
+          MetricName: ApiErrorLogs
+          MetricValue: '1'
+          DefaultValue: 0
+
+  # ================================================================= IAM
+  # EC2 instance role: pull from the two ECR repos, read release params
+  # and the DB secret, ship logs/metrics, and be reachable via SSM Session
+  # Manager. Nothing else.
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AppName}-ec2-instance'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy'
+      Policies:
+        - PolicyName: taskapp-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: EcrAuth
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullAppImages
+                Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:BatchCheckLayerAvailability]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${AppName}-api'
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${AppName}-web'
+              - Sid: ReadReleaseParameters
+                Effect: Allow
+                Action: [ssm:GetParameter, ssm:GetParameters]
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AppName}/*'
+              - Sid: ReadDbSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !GetAtt Database.MasterUserSecret.SecretArn
+              - Sid: ContainerLogs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !GetAtt WebLogGroup.Arn
+                  - !GetAtt ApiLogGroup.Arn
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # ======================================================= LOAD BALANCER
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub '${AppName}-alb'
+      Scheme: internet-facing
+      Type: application
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      SecurityGroups: [!Ref AlbSecurityGroup]
+      LoadBalancerAttributes:
+        - { Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true' }
+        - { Key: idle_timeout.timeout_seconds, Value: '30' }
+
+  WebTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${AppName}-web-tg'
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 8080
+      TargetType: instance
+      HealthCheckPath: /healthz
+      HealthCheckIntervalSeconds: 15
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+
+  ApiTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${AppName}-api-tg'
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 3000
+      TargetType: instance
+      HealthCheckPath: /api/health
+      HealthCheckIntervalSeconds: 15
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref WebTargetGroup
+
+  # Path routing: /api/* goes to the api service, everything else to web.
+  ApiPathRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpListener
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig: { Values: ['/api/*'] }
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  # ===================================================== LAUNCH TEMPLATE
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub '${AppName}-lt'
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile: { Arn: !GetAtt InstanceProfile.Arn }
+        SecurityGroupIds: [!Ref AppSecurityGroup]
+        # No KeyName: SSH is disabled. Use SSM Session Manager.
+        MetadataOptions:
+          HttpTokens: required # IMDSv2 only
+          HttpPutResponseHopLimit: 1 # containers cannot reach instance credentials
+          HttpEndpoint: enabled
+        Monitoring: { Enabled: true } # 1-minute EC2 metrics for faster scaling
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: { VolumeSize: 10, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: !Sub '${AppName}-app' }]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              # Instance bootstrap: install Docker + Compose + CloudWatch agent,
+              # read the release (image tags + compose file) from SSM and the DB
+              # credentials from Secrets Manager, then start the stack.
+              set -euo pipefail
+              exec > >(tee -a /var/log/taskapp-bootstrap.log) 2>&1
+              echo "bootstrap start $(date -Is)"
+
+              REGION=${AWS::Region}
+              APP=${AppName}
+              REGISTRY=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
+              COMPOSE_VERSION=v5.8.1
+              COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+
+              dnf install -y docker jq amazon-cloudwatch-agent
+              mkdir -p /usr/local/lib/docker/cli-plugins
+              curl -sSfL -o /tmp/docker-compose \
+                "https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-linux-x86_64"
+              echo "$COMPOSE_SHA256  /tmp/docker-compose" | sha256sum -c -
+              install -m 0755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+              systemctl enable --now docker
+
+              IMDS_TOKEN=$(curl -sS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+              INSTANCE_ID=$(curl -sS -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+
+              # ---- CloudWatch agent: memory + disk metrics and the bootstrap log
+              cat > /opt/aws/amazon-cloudwatch-agent/etc/taskapp.json <<'CWCONFIG'
+              {
+                "agent": { "metrics_collection_interval": 60 },
+                "metrics": {
+                  "namespace": "CWAgent",
+                  "append_dimensions": { "AutoScalingGroupName": "${!aws:AutoScalingGroupName}", "InstanceId": "${!aws:InstanceId}" },
+                  "aggregation_dimensions": [["AutoScalingGroupName"]],
+                  "metrics_collected": {
+                    "mem": { "measurement": ["mem_used_percent"] },
+                    "disk": { "measurement": ["used_percent"], "resources": ["/"] }
+                  }
+                },
+                "logs": {
+                  "logs_collected": {
+                    "files": {
+                      "collect_list": [
+                        { "file_path": "/var/log/taskapp-bootstrap.log", "log_group_name": "${InstanceLogGroup}", "log_stream_name": "{instance_id}/bootstrap" }
+                      ]
+                    }
+                  }
+                }
+              }
+              CWCONFIG
+              /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+                -c file:/opt/aws/amazon-cloudwatch-agent/etc/taskapp.json
+
+              # ---- release definition from SSM Parameter Store
+              mkdir -p /opt/taskapp/certs
+              param() { aws ssm get-parameter --region "$REGION" --name "$1" --query Parameter.Value --output text; }
+              param "/$APP/compose" > /opt/taskapp/docker-compose.yml
+              WEB_TAG=$(param "/$APP/web/image_tag")
+              API_TAG=$(param "/$APP/api/image_tag")
+
+              # ---- DB credentials from Secrets Manager (RDS-managed secret)
+              SECRET=$(aws secretsmanager get-secret-value --region "$REGION" --secret-id "${DbSecretArn}" --query SecretString --output text)
+              DB_USER=$(jq -r .username <<<"$SECRET")
+              DB_PASSWORD=$(jq -r .password <<<"$SECRET")
+              curl -sSf -o /opt/taskapp/certs/rds-global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+              chmod 0644 /opt/taskapp/certs/rds-global-bundle.pem
+
+              umask 077
+              cat > /opt/taskapp/.env <<ENVFILE
+              AWS_REGION=$REGION
+              ECR_REGISTRY=$REGISTRY
+              INSTANCE_ID=$INSTANCE_ID
+              WEB_IMAGE_TAG=$WEB_TAG
+              API_IMAGE_TAG=$API_TAG
+              DB_HOST=${DbHost}
+              DB_PORT=${DbPort}
+              DB_NAME=taskapp
+              DB_USER=$DB_USER
+              DB_PASSWORD='$DB_PASSWORD'
+              ENVFILE
+              unset SECRET DB_PASSWORD
+
+              aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+              cd /opt/taskapp
+              docker compose --env-file .env -f docker-compose.yml pull
+              docker compose --env-file .env -f docker-compose.yml up -d
+              docker logout "$REGISTRY"
+              echo "bootstrap done $(date -Is) web=$WEB_TAG api=$API_TAG"
+            - DbSecretArn: !GetAtt Database.MasterUserSecret.SecretArn
+              DbHost: !GetAtt Database.Endpoint.Address
+              DbPort: !GetAtt Database.Endpoint.Port
+
+  # ================================================== AUTO SCALING GROUP
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [AppDefaultRouteA, AppDefaultRouteB]
+    Properties:
+      AutoScalingGroupName: !Sub '${AppName}-asg'
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      VPCZoneIdentifier: [!Ref AppSubnetA, !Ref AppSubnetB]
+      MinSize: !Ref AsgMinSize
+      MaxSize: !Ref AsgMaxSize
+      TargetGroupARNs: [!Ref WebTargetGroup, !Ref ApiTargetGroup]
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 240
+      DefaultInstanceWarmup: 180
+      MetricsCollection:
+        - Granularity: 1Minute
+      Tags:
+        - { Key: Name, Value: !Sub '${AppName}-app', PropagateAtLaunch: true }
+
+  CpuTargetTracking:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref AutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: !Ref CpuTargetPercent
+
+  RequestCountTargetTracking:
+    Type: AWS::AutoScaling::ScalingPolicy
+    DependsOn: ApiPathRule
+    Properties:
+      AutoScalingGroupName: !Ref AutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ALBRequestCountPerTarget
+          ResourceLabel: !Sub '${LoadBalancer.LoadBalancerFullName}/${ApiTargetGroup.TargetGroupFullName}'
+        TargetValue: !Ref RequestsPerTargetPerMinute
+
+  # ========================================================== MONITORING
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${AppName}-alerts'
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  AlarmTarget5xx:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AppName}-high-5xx-error-rate'
+      AlarmDescription: Targets returned more than 10 HTTP 5xx responses per minute for 2 minutes
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions: [{ Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  AlarmElb5xx:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AppName}-alb-5xx'
+      AlarmDescription: The load balancer itself returned 5xx (no healthy targets / 502 / 503)
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_ELB_5XX_Count
+      Dimensions: [{ Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  AlarmApiUnhealthyTargets:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AppName}-api-unhealthy-targets'
+      AlarmDescription: At least one api target has been unhealthy for 2 minutes
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - { Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }
+        - { Name: TargetGroup, Value: !GetAtt ApiTargetGroup.TargetGroupFullName }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  AlarmWebUnhealthyTargets:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AppName}-web-unhealthy-targets'
+      AlarmDescription: At least one web target has been unhealthy for 2 minutes
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - { Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }
+        - { Name: TargetGroup, Value: !GetAtt WebTargetGroup.TargetGroupFullName }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  AlarmHighLatency:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AppName}-high-p95-latency'
+      AlarmDescription: p95 target response time above 1 second for 3 minutes
+      Namespace: AWS/ApplicationELB
+      MetricName: TargetResponseTime
+      Dimensions: [{ Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }]
+      ExtendedStatistic: p95
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  AlarmApiErrorLogs:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AppName}-api-error-logs'
+      AlarmDescription: More than 5 error-level log lines from the api in 1 minute
+      Namespace: TaskApp
+      MetricName: ApiErrorLogs
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${AppName}-overview'
+      DashboardBody: !Sub
+        - |
+          {
+            "widgets": [
+              { "type": "text", "x": 0, "y": 0, "width": 24, "height": 1,
+                "properties": { "markdown": "## ${AppName} - request rate, errors, latency, saturation (ALB: ${LbName})" } },
+              { "type": "metric", "x": 0, "y": 1, "width": 8, "height": 6,
+                "properties": { "title": "Request rate (requests / min)", "region": "${AWS::Region}", "stat": "Sum", "period": 60, "view": "timeSeries",
+                  "metrics": [ ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${LbName}", {"label": "all"}],
+                               ["AWS/ApplicationELB", "RequestCountPerTarget", "TargetGroup", "${ApiTg}", "LoadBalancer", "${LbName}", {"label": "per api target"}] ] } },
+              { "type": "metric", "x": 8, "y": 1, "width": 8, "height": 6,
+                "properties": { "title": "Errors (count / min)", "region": "${AWS::Region}", "stat": "Sum", "period": 60, "view": "timeSeries",
+                  "metrics": [ ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", "${LbName}", {"label": "target 5xx", "color": "#d62728"}],
+                               ["AWS/ApplicationELB", "HTTPCode_ELB_5XX_Count", "LoadBalancer", "${LbName}", {"label": "ALB 5xx", "color": "#ff7f0e"}],
+                               ["AWS/ApplicationELB", "HTTPCode_Target_4XX_Count", "LoadBalancer", "${LbName}", {"label": "target 4xx"}],
+                               ["TaskApp", "ApiErrorLogs", {"label": "api error log lines"}] ] } },
+              { "type": "metric", "x": 16, "y": 1, "width": 8, "height": 6,
+                "properties": { "title": "Latency (seconds)", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "metrics": [ ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${LbName}", {"stat": "p50", "label": "p50"}],
+                               ["...", {"stat": "p95", "label": "p95"}],
+                               ["...", {"stat": "p99", "label": "p99"}] ] } },
+              { "type": "metric", "x": 0, "y": 7, "width": 8, "height": 6,
+                "properties": { "title": "CPU utilisation (%)", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "yAxis": { "left": { "min": 0, "max": 100 } },
+                  "metrics": [ ["AWS/EC2", "CPUUtilization", "AutoScalingGroupName", "${AsgName}", {"stat": "Average", "label": "ASG average"}],
+                               ["...", {"stat": "Maximum", "label": "ASG max"}],
+                               ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${DbId}", {"stat": "Average", "label": "RDS"}] ] } },
+              { "type": "metric", "x": 8, "y": 7, "width": 8, "height": 6,
+                "properties": { "title": "Memory used (%)", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "yAxis": { "left": { "min": 0, "max": 100 } },
+                  "metrics": [ ["CWAgent", "mem_used_percent", "AutoScalingGroupName", "${AsgName}", {"stat": "Average", "label": "ASG average"}],
+                               ["...", {"stat": "Maximum", "label": "ASG max"}] ] } },
+              { "type": "metric", "x": 16, "y": 7, "width": 8, "height": 6,
+                "properties": { "title": "Instances and target health", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "metrics": [ ["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${AsgName}", {"stat": "Average", "label": "in service"}],
+                               ["AWS/AutoScaling", "GroupDesiredCapacity", "AutoScalingGroupName", "${AsgName}", {"stat": "Average", "label": "desired"}],
+                               ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", "${ApiTg}", "LoadBalancer", "${LbName}", {"stat": "Minimum", "label": "api healthy"}],
+                               ["AWS/ApplicationELB", "UnHealthyHostCount", "TargetGroup", "${ApiTg}", "LoadBalancer", "${LbName}", {"stat": "Maximum", "label": "api unhealthy"}],
+                               ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", "${WebTg}", "LoadBalancer", "${LbName}", {"stat": "Minimum", "label": "web healthy"}],
+                               ["AWS/ApplicationELB", "UnHealthyHostCount", "TargetGroup", "${WebTg}", "LoadBalancer", "${LbName}", {"stat": "Maximum", "label": "web unhealthy"}] ] } },
+              { "type": "alarm", "x": 0, "y": 13, "width": 8, "height": 6,
+                "properties": { "title": "Alarms", "alarms": [ "${A1}", "${A2}", "${A3}", "${A4}", "${A5}", "${A6}" ] } },
+              { "type": "log", "x": 8, "y": 13, "width": 16, "height": 6,
+                "properties": { "title": "Recent api errors and slow requests", "region": "${AWS::Region}", "view": "table",
+                  "query": "SOURCE '/${AppName}/api' | fields @timestamp, level, message, method, path, status, durationMs, error | filter level = 'error' or status >= 500 or durationMs > 1000 | sort @timestamp desc | limit 50" } }
+            ]
+          }
+        - LbName: !GetAtt LoadBalancer.LoadBalancerFullName
+          ApiTg: !GetAtt ApiTargetGroup.TargetGroupFullName
+          WebTg: !GetAtt WebTargetGroup.TargetGroupFullName
+          AsgName: !Ref AutoScalingGroup
+          DbId: !Ref Database
+          A1: !GetAtt AlarmTarget5xx.Arn
+          A2: !GetAtt AlarmElb5xx.Arn
+          A3: !GetAtt AlarmApiUnhealthyTargets.Arn
+          A4: !GetAtt AlarmWebUnhealthyTargets.Arn
+          A5: !GetAtt AlarmHighLatency.Arn
+          A6: !GetAtt AlarmApiErrorLogs.Arn
+
+  # ============================================================== BUDGET
+  CostBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub '${AppName}-monthly'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  AppUrl:
+    Description: Live link to the application
+    Value: !Sub 'http://${LoadBalancer.DNSName}'
+  AsgName:
+    Value: !Ref AutoScalingGroup
+  LoadBalancerFullName:
+    Value: !GetAtt LoadBalancer.LoadBalancerFullName
+  DbSecretArn:
+    Description: Secrets Manager secret that holds the RDS master credentials
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+  DashboardUrl:
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${AppName}-overview'
+  AlertTopicArn:
+    Value: !Ref AlertTopic
+  VpcId:
+    Value: !Ref Vpc

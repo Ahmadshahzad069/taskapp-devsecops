@@ -1,0 +1,22 @@
+# dependencies & build output
+node_modules/
+dist/
+coverage/
+*.tar
+
+# local secrets / env (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# reports
+gitleaks-report.*
+trivy-*.json
+k6-summary.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
