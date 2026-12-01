@@ -261,11 +261,15 @@ See [SECURITY.md](SECURITY.md) for the full list of controls and every scanner f
 
 | Role | Assumed by | Can do |
 | ---- | ---------- | ------ |
-| `taskapp-github-ci` | GitHub Actions via OIDC, **only** `repo:OWNER/REPO:ref:refs/heads/main` | push to the two ECR repos |
+| `taskapp-github-ci` | GitHub Actions via OIDC, **only** `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main` | push to the two ECR repos |
 | `taskapp-github-deploy` | GitHub Actions via OIDC, **only** jobs in the `production` environment | read/write `/taskapp/*` SSM params, start/cancel instance refresh on `taskapp-asg`, read stack outputs, describe images |
 | `taskapp-ec2-instance` | EC2 instances | pull from the two ECR repos, read `/taskapp/*` params and the DB secret, write container logs, SSM Session Manager, CloudWatch agent |
 
 OIDC trust policy (CI role) — screenshot this from IAM for the submission:
+
+GitHub now puts the immutable numeric owner and repository IDs into the OIDC subject
+(`OWNER@OWNER_ID/REPO@REPO_ID`), so a deleted and re-created repository with the same name cannot
+assume the role. `scripts/infra-up.sh` looks the IDs up with `gh api`.
 
 ```json
 {
@@ -275,7 +279,7 @@ OIDC trust policy (CI role) — screenshot this from IAM for the submission:
   "Condition": {
     "StringEquals": {
       "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-      "token.actions.githubusercontent.com:sub": "repo:OWNER/REPO:ref:refs/heads/main"
+      "token.actions.githubusercontent.com:sub": "repo:Ahmadshahzad069@114825181/taskapp-devsecops@1477850025:ref:refs/heads/main"
     }
   }
 }

@@ -60,6 +60,11 @@ REGISTRY="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
 log "AWS account ${ACCOUNT_ID}, region ${REGION}"
 
 # ---------------------------------------------------------------- 1
+# GitHub's OIDC subject contains the immutable numeric owner and repo IDs.
+command -v gh >/dev/null || die "'gh' is required (to look up the GitHub repository IDs)"
+GITHUB_OWNER_ID="$(gh api "repos/${GITHUB_REPO}" --jq .owner.id)" || die "cannot read repos/${GITHUB_REPO} with gh"
+GITHUB_REPO_ID="$(gh api "repos/${GITHUB_REPO}" --jq .id)"
+
 log "Deploying ${BOOTSTRAP_STACK} (ECR + OIDC + IAM roles)"
 aws cloudformation deploy \
   --stack-name "$BOOTSTRAP_STACK" \
@@ -70,6 +75,8 @@ aws cloudformation deploy \
   "AppName=${APP_NAME}" \
   "GitHubOrg=${GITHUB_REPO%%/*}" \
   "GitHubRepo=${GITHUB_REPO##*/}" \
+  "GitHubOwnerId=${GITHUB_OWNER_ID}" \
+  "GitHubRepoId=${GITHUB_REPO_ID}" \
   "CreateOidcProvider=${CREATE_OIDC}" \
   "AppStackName=${APP_STACK}"
 

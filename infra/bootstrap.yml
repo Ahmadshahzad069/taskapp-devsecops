@@ -15,6 +15,14 @@ Parameters:
   GitHubRepo:
     Type: String
     Description: Repository name (without the owner)
+  GitHubOwnerId:
+    Type: String
+    AllowedPattern: '^[0-9]+$'
+    Description: Numeric GitHub owner ID (gh api repos/OWNER/REPO --jq .owner.id)
+  GitHubRepoId:
+    Type: String
+    AllowedPattern: '^[0-9]+$'
+    Description: Numeric GitHub repository ID (gh api repos/OWNER/REPO --jq .id)
   CreateOidcProvider:
     Type: String
     AllowedValues: ['true', 'false']
@@ -87,7 +95,9 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main'
+                # GitHub's OIDC subject includes immutable owner/repo IDs, so a
+                # deleted-and-recreated repository with the same name cannot assume this role.
+                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOrg}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:ref:refs/heads/main'
       Policies:
         - PolicyName: ecr-push
           PolicyDocument:
@@ -131,7 +141,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOrg}/${GitHubRepo}:environment:production'
+                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOrg}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:production'
       Policies:
         - PolicyName: rolling-deploy
           PolicyDocument:
