@@ -77,6 +77,7 @@ Every finding reported by the scanners, with its resolution. First SonarCloud an
 | 2026-12-01 | SonarCloud S9383 ×2 | Floating promises in `main.js` | Medium (reliability) | marked with `void` (errors are already handled inside the functions) | Fixed |
 | 2026-12-01 | SonarCloud S6364 | RDS backup retention 1 day | Medium | tried 7 days — rejected by AWS: account is on the free plan, max 1 day | Accepted (see below) |
 | 2026-12-01 | SonarCloud S5332 | ALB listener uses clear-text HTTP | Low | needs a domain + ACM certificate | Accepted (see below) |
+| 2026-12-01 | SonarCloud S6258 | The new ALB access-log bucket has no S3 server access logging of its own | Medium | logging it would need another bucket that raises the same finding | Accepted (see below) |
 
 ### Accepted / deferred findings
 
@@ -84,3 +85,4 @@ Every finding reported by the scanners, with its resolution. First SonarCloud an
 | ------- | -------------------------- | ---------- | -------- |
 | S5332 — HTTP (not HTTPS) listener on the ALB | TLS on an ALB needs an ACM certificate, which needs a domain name we own; the course deployment uses the ALB's AWS hostname | no credentials or personal data are handled by the app; all traffic behind the ALB stays inside the VPC; the DB connection is TLS-verified | add a Route 53 domain + ACM certificate, an HTTPS :443 listener and an HTTP → HTTPS redirect |
 | S6364 — 1-day RDS backup retention | the AWS account is on the free plan, which rejects retention > 1 day (verified: stack update failed with "exceeds the maximum available to free tier customers") | daily automated snapshot is kept; data is non-critical demo data | upgrade the account plan and set `BackupRetentionPeriod: 7` |
+| S6258 — no server access logging on the ALB log bucket | access-logging a log bucket requires a second bucket, which would itself need logging (the finding repeats forever); AWS advises against logging a bucket to itself | bucket is private (all public access blocked), TLS-only policy, SSE-S3 encrypted, versioned, writable only by the regional ELB log-delivery account; CloudTrail records management API calls | central log-archive account with S3 access logs if this became a multi-account setup |

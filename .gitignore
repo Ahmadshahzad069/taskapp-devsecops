@@ -20,3 +20,9 @@ k6-summary.json
 .DS_Store
 .idea/
 .vscode/
+
+# submission PDF and team roster (roll numbers stay out of the public repo)
+docs/submission/team.local.json
+docs/submission/*.pdf
+docs/submission/*.html
+docs/submission/.chrome-profile/
