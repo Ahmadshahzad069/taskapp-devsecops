@@ -5,7 +5,8 @@ DevSecOps workflow: a 12-stage security-gated pipeline, immutable versioned imag
 a multi-AZ Auto Scaling deployment behind an Application Load Balancer, rolling deploys with
 automatic rollback, and CloudWatch monitoring with alarms.
 
-> **Live link:** `http://<AppUrl output of the taskapp-app stack>` — fill in after deploying.
+> **Live link:** <http://taskapp-alb-887855420.ap-southeast-2.elb.amazonaws.com> (AWS region `ap-southeast-2`, Sydney)
+> **Repository:** <https://github.com/Ahmadshahzad069/taskapp-devsecops>
 > **Architecture diagram:** [docs/architecture.svg](docs/architecture.svg)
 
 ---
