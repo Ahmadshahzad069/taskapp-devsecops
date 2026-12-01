@@ -63,5 +63,5 @@ async function loadVersions() {
   }
 }
 
-refresh();
-loadVersions();
+void refresh();
+void loadVersions();

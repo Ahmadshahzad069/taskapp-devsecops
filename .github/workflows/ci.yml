@@ -67,8 +67,8 @@ jobs:
           set -euo pipefail
           base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
           tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -sSfLO "${base}/${tarball}"
-          curl -sSfLO "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          curl --proto '=https' --tlsv1.2 -sSfLO "${base}/${tarball}"
+          curl --proto '=https' --tlsv1.2 -sSfLO "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
           grep " ${tarball}\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
           tar -xzf "${tarball}" gitleaks
           sudo mv gitleaks /usr/local/bin/gitleaks
@@ -206,14 +206,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
+      - name: Install Snyk CLI (pinned binary, checksum verified)
+        run: |
+          set -euo pipefail
+          base="https://static.snyk.io/cli/v${SNYK_VERSION}"
+          curl --proto '=https' --tlsv1.2 -sSfLO "${base}/snyk-linux"
+          curl --proto '=https' --tlsv1.2 -sSfLO "${base}/snyk-linux.sha256"
+          sha256sum -c snyk-linux.sha256
+          sudo install -m 0755 snyk-linux /usr/local/bin/snyk
+          snyk --version
       - name: Snyk test (fails on high/critical)
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
-          npx --yes "snyk@${SNYK_VERSION}" test \
+          snyk test \
             --all-projects \
             --detection-depth=3 \
             --exclude=node_modules \

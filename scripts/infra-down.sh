@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
-command -v aws >/dev/null || { echo "aws CLI is required" >&2; exit 1; }
+for bin in aws jq; do command -v "$bin" >/dev/null || { echo "$bin is required" >&2; exit 1; }; done
 
 account="$(aws sts get-caller-identity --query Account --output text)"
 echo "This permanently deletes the ${APP_NAME} environment in account ${account} (${REGION}),"
@@ -43,6 +43,21 @@ delete_stack() {
   fi
 }
 
+# The ALB access-log bucket is versioned; CloudFormation can only delete it
+# once every object version is gone.
+empty_bucket() {
+  local bucket="$1" batch
+  aws s3api head-bucket --bucket "$bucket" 2>/dev/null || return 0
+  echo "==> emptying s3://${bucket}"
+  while true; do
+    batch="$(aws s3api list-object-versions --bucket "$bucket" --max-items 500 --output json \
+      --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][] | [?Key]}')"
+    [[ "$(jq '.Objects | length' <<<"$batch")" -gt 0 ]] || break
+    aws s3api delete-objects --bucket "$bucket" --delete "$batch" >/dev/null
+  done
+}
+
+empty_bucket "${APP_NAME}-alb-logs-${account}-${REGION}"
 delete_stack "${APP_NAME}-app"
 
 echo "==> deleting SSM parameters under /${APP_NAME}/"

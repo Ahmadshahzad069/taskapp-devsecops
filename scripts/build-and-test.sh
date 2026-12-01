@@ -44,7 +44,7 @@ npm ci --ignore-scripts --no-audit --no-fund >/dev/null
 ok "npm ci"
 
 step "3. Linting (ESLint + ShellCheck)"
-npx eslint . --max-warnings 0
+./node_modules/.bin/eslint . --max-warnings 0
 ok "eslint"
 if command -v shellcheck >/dev/null; then
   shellcheck scripts/*.sh
@@ -57,7 +57,7 @@ else
 fi
 
 step "4. Format check (Prettier)"
-npx prettier --check . >/dev/null
+./node_modules/.bin/prettier --check . >/dev/null
 ok "prettier"
 
 step "5. Dockerfile lint (Hadolint)"
@@ -80,13 +80,13 @@ step "7. Static analysis (SonarCloud)"
 skip "runs in CI only (needs SONAR_TOKEN)"
 
 step "8. Dependency scan (Snyk)"
-if [[ -n "${SNYK_TOKEN:-}" ]]; then
-  npx --yes snyk@1.1309.0 test --all-projects --detection-depth=3 --exclude=node_modules --severity-threshold=high
+if [[ -n "${SNYK_TOKEN:-}" ]] && command -v snyk >/dev/null; then
+  snyk test --all-projects --detection-depth=3 --exclude=node_modules --severity-threshold=high
   ok "snyk"
 else
   npm audit --audit-level=high --omit=dev --prefix services/api
   npm audit --audit-level=high --omit=dev --prefix services/web
-  ok "npm audit (set SNYK_TOKEN to run Snyk instead)"
+  ok "npm audit (install the snyk CLI and set SNYK_TOKEN to run Snyk instead)"
 fi
 
 if [[ "$SKIP_DOCKER" == true ]]; then

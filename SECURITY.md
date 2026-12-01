@@ -62,17 +62,25 @@ re-checked on every build — as soon as a fix exists, Trivy fails the build and
 
 ## Findings register
 
-Record every finding here, including ones that were fixed (this is evidence for the report).
+Every finding reported by the scanners, with its resolution. First SonarCloud analysis: 2026-12-01
+(13 security + 2 reliability issues on commit 5d44b52).
 
-| Date | Scanner | Finding | Severity | Resolution | Status | Owner |
-| ---- | ------- | ------- | -------- | ---------- | ------ | ----- |
-| _yyyy-mm-dd_ | _e.g. Trivy_ | _CVE-XXXX-YYYY in libfoo 1.2 (api image)_ | _HIGH_ | _bumped base image to …_ | _Fixed_ | _name_ |
-| _yyyy-mm-dd_ | _Gitleaks_ | _test secret added on branch `test/gitleaks-demo` (demo of a blocked PR)_ | _—_ | _PR closed, branch deleted, key never valid_ | _Fixed_ | _name_ |
+| Date | Scanner | Finding | Severity | Resolution | Status |
+| ---- | ------- | ------- | -------- | ---------- | ------ |
+| 2026-11-30 | Local run (Docker) | nginx `log_format` inside `server {}` — web container crash-looped | — | moved to http context (`services/web/nginx.conf`) | Fixed |
+| 2026-12-01 | SonarCloud S6329 | Launch template did not explicitly disable public IPs | Blocker | `NetworkInterfaces[0].AssociatePublicIpAddress: false` | Fixed |
+| 2026-12-01 | SonarCloud S6327 | SNS topic not encrypted | Low | customer-managed KMS key (rotation on) with a key policy that lets CloudWatch publish | Fixed |
+| 2026-12-01 | SonarCloud S6258 | ALB access logging disabled | Medium | access logs to a private, encrypted, versioned S3 bucket (14-day lifecycle, TLS-only policy) | Fixed |
+| 2026-12-01 | SonarCloud S6504 ×2 | Web image files owned by the runtime user (could modify its own config/content) | Low | files copied as root-owned, readable by uid 101 | Fixed |
+| 2026-12-01 | SonarCloud S6506 ×2 | `curl` in CI could follow redirects to non-HTTPS URLs | Medium | `--proto '=https' --tlsv1.2` | Fixed |
+| 2026-12-01 | SonarCloud S6505 ×4 | `npx` can install packages on demand | Medium | CI: pinned Snyk binary with SHA-256 check; script: local `node_modules/.bin` tools, Snyk only if installed | Fixed |
+| 2026-12-01 | SonarCloud S9383 ×2 | Floating promises in `main.js` | Medium (reliability) | marked with `void` (errors are already handled inside the functions) | Fixed |
+| 2026-12-01 | SonarCloud S6364 | RDS backup retention 1 day | Medium | tried 7 days — rejected by AWS: account is on the free plan, max 1 day | Accepted (see below) |
+| 2026-12-01 | SonarCloud S5332 | ALB listener uses clear-text HTTP | Low | needs a domain + ACM certificate | Accepted (see below) |
 
 ### Accepted / deferred findings
 
-Each entry here must also appear in `.trivyignore` (Trivy) or `.snyk` (Snyk) with an expiry date.
-
-| ID | Scanner | Why it cannot be fixed now | Mitigation | Review by | Owner |
-| -- | ------- | -------------------------- | ---------- | --------- | ----- |
-| _none_ | | | | | |
+| Finding | Why it cannot be fixed now | Mitigation | Fix when |
+| ------- | -------------------------- | ---------- | -------- |
+| S5332 — HTTP (not HTTPS) listener on the ALB | TLS on an ALB needs an ACM certificate, which needs a domain name we own; the course deployment uses the ALB's AWS hostname | no credentials or personal data are handled by the app; all traffic behind the ALB stays inside the VPC; the DB connection is TLS-verified | add a Route 53 domain + ACM certificate, an HTTPS :443 listener and an HTTP → HTTPS redirect |
+| S6364 — 1-day RDS backup retention | the AWS account is on the free plan, which rejects retention > 1 day (verified: stack update failed with "exceeds the maximum available to free tier customers") | daily automated snapshot is kept; data is non-critical demo data | upgrade the account plan and set `BackupRetentionPeriod: 7` |
