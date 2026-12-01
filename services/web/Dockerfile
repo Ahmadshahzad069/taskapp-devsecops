@@ -10,7 +10,7 @@ RUN APP_VERSION=${APP_VERSION} node build.mjs
 
 # ---------- Stage 2: serve with unprivileged nginx ----------
 # nginx-unprivileged runs as uid 101 and listens on 8080 (no root needed).
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24 AS runtime
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine3.24 AS runtime
 
 # The upstream image (last rebuilt 2026-10-19) lags behind Alpine's security
 # fixes, and Trivy (stage 10) found 26 HIGH/CRITICAL CVEs with fixes
