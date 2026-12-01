@@ -56,7 +56,7 @@ Parameters:
     Default: 50
   RequestsPerTargetPerMinute:
     Type: Number
-    Default: 600
+    Default: 200
   DbInstanceClass:
     Type: String
     Default: db.t4g.micro

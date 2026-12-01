@@ -1,0 +1,9 @@
+failure injected (RDS stop) at 11:53:49Z
+api-error-logs alarm fired at 2026-12-01T16:55:57.675000+05:00
+fix applied (RDS start) at 11:58:14Z
+taskapp-high-5xx-error-rate in ALARM at ALARM	2026-12-01T16:58:14.615000+05:00
+[smoke 12:02:42] ok  delete task 2208 -> 204
+[smoke 12:02:43] ok  deleted task is gone -> 404
+[smoke 12:02:43] PASS: all smoke checks succeeded against http://taskapp-alb-887855420.ap-southeast-2.elb.amazonaws.com
+service recovered (smoke test) at 12:02:43Z
+database available at 12:02:43Z

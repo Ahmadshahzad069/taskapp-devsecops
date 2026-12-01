@@ -80,7 +80,7 @@ returning to 2 healthy targets.
 ./scripts/load-test.sh "$APP_URL" --rps 60 --duration 12m
 ```
 
-60 req/s ≈ 3,600 req/min ⇒ ~1,800 per target, well above the 600 target, so the ASG scales out to 4
+Even 20 req/s ≈ 1,200 req/min ⇒ ~600 per target, well above the 200 target, so the ASG scales out (up to 4)
 within a few minutes. After the test it scales back in to 2 (≈15 min). Screenshot:
 
 * the CloudWatch dashboard (request rate, CPU, instances in service rising then falling),

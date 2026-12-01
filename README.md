@@ -212,7 +212,7 @@ authoritative documentation; the table below summarises every choice.
 | **Launch template** | Amazon Linux 2023 (latest via SSM public parameter), `t3.micro`, 10 GB gp3 encrypted, IMDSv2 required with hop limit 1, detailed monitoring, no key pair, instance profile, user-data bootstrap | small + cheap, no SSH, containers cannot steal instance credentials |
 | **User data** | installs Docker, Compose (checksum-verified) and CloudWatch agent; reads image tags + compose file from SSM and DB credentials from Secrets Manager; `docker compose up -d` | instances are immutable and self-configuring; a new instance always runs the current release |
 | **Auto Scaling Group** | app-a + app-b, min 2 / max 4, ELB health checks, grace 240 s, warm-up 180 s, 1-minute group metrics, attached to both TGs | survives an AZ or instance failure, replaces unhealthy instances |
-| **Scaling policies** | target tracking: ASG average CPU 50 % **and** ALB request count per api target 600/min | scale out on whichever signal is hot; scale in when both are calm |
+| **Scaling policies** | target tracking: ASG average CPU 50 % **and** ALB request count per api target 200/min | scale out on whichever signal is hot; scale in when both are calm |
 | **RDS** | PostgreSQL 17.11, `db.t4g.micro`, 20 GB gp3 encrypted, data subnets in both AZs, not public, password managed by RDS in Secrets Manager, logs exported to CloudWatch, Multi-AZ optional (`DbMultiAz=true`) | managed DB, no credentials anywhere in code |
 | **ECR** | `taskapp-api`, `taskapp-web`: **tag immutability on**, scan on push, keep last 30 images | versioned, tamper-proof releases |
 | **SSM parameters** | `/taskapp/web/image_tag`, `/taskapp/api/image_tag`, `/taskapp/compose` | the "release" the instances run |
@@ -364,10 +364,13 @@ Trunk-based with short-lived branches — details in [CONTRIBUTING.md](CONTRIBUT
 
 ### Team
 
-| Member | Roll no. | Owns |
-| ------ | -------- | ---- |
-| _Name 1_ | _roll_ | Application (api + web) and unit tests |
-| _Name 2_ | _roll_ | Containers, Compose, CI pipeline and security scanners |
-| _Name 3_ | _roll_ | AWS infrastructure (VPC, ALB, ASG, RDS), IAM / OIDC |
-| _Name 4_ | _roll_ | Monitoring, alarms, load + chaos tests, incident note |
-| _Name 5_ | _roll_ | Deployment / rollback scripts, documentation, diagram |
+Roll numbers are listed in the submitted report (`GroupX.pdf`). The ownership split below is a
+proposal; adjust it to match who actually did what.
+
+| Member | Owns |
+| ------ | ---- |
+| Ahmad Shahzad | AWS infrastructure (VPC, ALB, ASG, RDS), IAM / OIDC |
+| Muhammad Hassan Lodhi | Application (api + web) and unit tests |
+| Syed Muhammad Mazan | Containers, Compose, CI pipeline and security scanners |
+| Sarmad Irfan | Monitoring, alarms, load + chaos tests, incident note |
+| Natiq Ali | Deployment / rollback scripts, documentation, diagram |

@@ -147,7 +147,7 @@
   <text x="693" y="600" text-anchor="middle" class="small">min 2 · max 4</text>
   <text x="693" y="615" text-anchor="middle" class="small">ELB health check</text>
   <text x="693" y="630" text-anchor="middle" class="small">scale: CPU 50 %</text>
-  <text x="693" y="645" text-anchor="middle" class="small">+ 600 req/target</text>
+  <text x="693" y="645" text-anchor="middle" class="small">+ 200 req/target</text>
   <text x="693" y="675" text-anchor="middle" class="small">Launch template</text>
   <text x="693" y="690" text-anchor="middle" class="small">AL2023 t3.micro</text>
   <text x="693" y="705" text-anchor="middle" class="small">IMDSv2 only</text>
