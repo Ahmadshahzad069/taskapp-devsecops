@@ -1,0 +1,29 @@
+==> Instances before
+i-08d425a80502b1b72	ap-southeast-2a	InService	Healthy
+i-0dc719fa4557a9813	ap-southeast-2b	InService	Healthy
+==> Terminating i-08d425a80502b1b72 (the ASG must replace it)
+11:31:58  HTTP 502
+11:31:59  HTTP 502
+11:32:02  HTTP 502
+11:32:10  HTTP 000000
+11:32:17  HTTP 000000
+11:32:26  17 requests, 5 failed
+11:32:56  39 requests, 5 failed
+11:33:26  62 requests, 5 failed
+11:33:57  86 requests, 5 failed
+11:34:27  110 requests, 5 failed
+11:34:58  132 requests, 5 failed
+11:35:28  154 requests, 5 failed
+11:35:58  178 requests, 5 failed
+11:36:28  200 requests, 5 failed
+11:36:51  HTTP 000000
+11:37:03  HTTP 000000
+11:37:03  217 requests, 7 failed
+11:37:33  241 requests, 7 failed
+11:38:03  265 requests, 7 failed
+11:38:33  286 requests, 7 failed
+==> Instances after
+i-09d0d7db98ca7860e	ap-southeast-2a	InService	Healthy
+i-0dc719fa4557a9813	ap-southeast-2b	InService	Healthy
+==> Availability during the test: 97.70% (7 of 304 requests failed)
+exit=0
