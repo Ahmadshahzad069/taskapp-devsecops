@@ -367,10 +367,10 @@ Trunk-based with short-lived branches — details in [CONTRIBUTING.md](CONTRIBUT
 Roll numbers are listed in the submitted report (`GroupX.pdf`). The ownership split below is a
 proposal; adjust it to match who actually did what.
 
-| Member | Owns |
-| ------ | ---- |
-| Ahmad Shahzad | AWS infrastructure (VPC, ALB, ASG, RDS), IAM / OIDC |
-| Muhammad Hassan Lodhi | Application (api + web) and unit tests |
-| Syed Muhammad Mazan | Containers, Compose, CI pipeline and security scanners |
-| Sarmad Irfan | Monitoring, alarms, load + chaos tests, incident note |
-| Natiq Ali | Deployment / rollback scripts, documentation, diagram |
+| Member | GitHub | Owns |
+| ------ | ------ | ---- |
+| Ahmad Shahzad | `Ahmadshahzad069` | AWS infrastructure (VPC, ALB, ASG, RDS), IAM / OIDC |
+| Muhammad Hassan Lodhi | `mhassanlodhi` | Application (api + web) and unit tests |
+| Syed Muhammad Mazan | `mazvnx` | Containers, Compose, CI pipeline and security scanners |
+| Sarmad Irfan | `sarmad0324` | Monitoring, alarms, load + chaos tests, incident note |
+| Natiq Ali | `natiqali` | Deployment / rollback scripts, documentation, diagram |
