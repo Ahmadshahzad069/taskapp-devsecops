@@ -14,6 +14,11 @@ ENV NODE_ENV=production \
 
 # npm/npx/corepack are not needed at runtime; removing them shrinks the
 # image and removes their bundled dependencies from the attack surface.
+# Security patches newer than the base image (Trivy stage 10): OpenSSL
+# CVE-2026-124709 is fixed in 3.5.9-r2. Pinned; drop once the base image
+# is rebuilt with it (see SECURITY.md).
+RUN apk add --no-cache libcrypto3=3.5.9-r2 libssl3=3.5.9-r2
+
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn*
 

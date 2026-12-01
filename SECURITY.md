@@ -68,6 +68,7 @@ Every finding reported by the scanners, with its resolution. First SonarCloud an
 | Date | Scanner | Finding | Severity | Resolution | Status |
 | ---- | ------- | ------- | -------- | ---------- | ------ |
 | 2026-11-30 | Local run (Docker) | nginx `log_format` inside `server {}` — web container crash-looped | — | moved to http context (`services/web/nginx.conf`) | Fixed |
+| 2026-12-01 | Trivy (stage 10) | api image: OpenSSL CVE-2026-124709 (libcrypto3 3.5.9-r0) — published between two pipeline runs, failed the next run | HIGH | installed the patched libcrypto3/libssl3 3.5.9-r2, pinned | Fixed |
 | 2026-12-01 | Trivy (stage 10) | web image: 26 HIGH/CRITICAL CVEs with fixes (nginx 1.30.6, libxml2, libxslt, expat, curl, musl, zlib, brotli) — upstream base image not rebuilt since 2026-10-19 | 5 CRITICAL, 21 HIGH | removed unused nginx modules (geoip, image-filter, njs, xslt → drops libxml2/libxslt/expat) and installed the patched Alpine packages, pinned (nginx 1.30.8 etc.); Trivy now 0 | Fixed |
 | 2026-12-01 | SonarCloud S6329 | Launch template did not explicitly disable public IPs | Blocker | `NetworkInterfaces[0].AssociatePublicIpAddress: false` | Fixed |
 | 2026-12-01 | SonarCloud S6327 | SNS topic not encrypted | Low | customer-managed KMS key (rotation on) with a key policy that lets CloudWatch publish | Fixed |
