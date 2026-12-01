@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # ---------- Stage 1: build the static site ----------
-FROM node:24.22.3-alpine3.24 AS build
+FROM node:26.13.1-alpine3.24 AS build
 ARG APP_VERSION=dev
 WORKDIR /app
 # build.mjs only uses Node built-ins, so no npm install is needed here.
